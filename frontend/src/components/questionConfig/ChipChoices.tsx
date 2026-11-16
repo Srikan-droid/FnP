@@ -36,14 +36,10 @@ export default function ChipChoices({
           {item.label}
         </button>
       ))}
-      {hidden > 0 && (
-        <button type="button" className="toggle-chip is-more" aria-expanded={false} onClick={() => setAll(true)}>
-          + {hidden} more
-        </button>
-      )}
-      {all && items.length > CHIPS_SHOWN && (
-        <button type="button" className="toggle-chip is-more" aria-expanded onClick={() => setAll(false)}>
-          Show fewer
+      {/* One button for both, so it keeps keyboard focus when pressed. */}
+      {(hidden > 0 || (all && items.length > CHIPS_SHOWN)) && (
+        <button type="button" className="toggle-chip is-more" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `+ ${hidden} more`}
         </button>
       )}
     </div>

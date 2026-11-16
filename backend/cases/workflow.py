@@ -251,19 +251,60 @@ def set_stage(row: Assessment, stage: Stage) -> list[str]:
     return ["stage", "stage_changed_at", "updated_at"]
 
 
-def unreplaced_rejections(row: Assessment, evidence: list[EvidenceFile], latest: Submission | None = None) -> list[str]:
+def takes_document(questions: dict, answers: dict[str, str], shown: set[str], qid: str) -> bool:
+    """Whether the applicant can attach a document for this answer: the CV, or a question the
+    answers ask whose answer needs evidence (the rule uploads are checked against). One that takes
+    none (a No to an "if Yes" question, a follow-up not asked) has no evidence to send again."""
+    return qid == catalogue.CV_QID or (
+        qid in shown and qid in questions and catalogue.evidence_required(questions[qid], answers[qid])
+    )
+
+
+def run_answers(row: Assessment, run: Submission) -> tuple[dict, dict[str, str], set[str]]:
+    """The questions of the version a run was sent under, the case's answers (a question never
+    answered as No, as the form shows it) and the questions they ask. Answers cannot change once
+    submitted, so they are the ones the run was sent with."""
+    questions = catalogue.questions(run.version_id)
+    answers = catalogue.with_defaults(
+        questions, dict(AnswerValue.objects.filter(assessment=row).values_list("qid", "value"))
+    )
+    return questions, answers, catalogue.asked(questions, answers)
+
+
+def no_document_flags(row: Assessment, run: Submission, flags: list[str]) -> list[str]:
+    """The flagged answers of a run that take no document: the reviewer cannot send one back for
+    new evidence (rule refuses it), as the applicant could never attach any."""
+    if not flags:
+        return []
+    questions, answers, shown = run_answers(row, run)
+    return sorted(qid for qid in flags if not takes_document(questions, answers, shown, qid))
+
+
+def unreplaced_rejections(
+    row: Assessment, evidence: list[EvidenceFile], latest: Submission | None = None,
+    context: tuple[dict, dict[str, str], set[str]] | None = None,
+) -> list[str]:
     """Answers the reviewer sent back that have no new document since the run they were rejected
     in: resubmitting them unchanged would only send the engine the same documents again. A document
     is new unless the same file was sent as the same type (EvidenceFile.identity). (Pass the latest
-    run as `latest` if already loaded.)"""
+    run as `latest`, and run_answers for it as `context`, if already worked out.)
+
+    Only an answer that takes a document is asked for one. rule refuses to send back one that takes
+    none; a case sent back with one before it did would otherwise wait for good, as the applicant
+    cannot change answers at this stage."""
     last = latest or latest_submission(row)
     if last is None:
         return []
-    sent = {(e.qid, e.identity) for e in last.evidence_files.all()}
     rejected = rejected_qids(row, last)
+    if not rejected:
+        return []
+    # Judged against the run they were rejected in: its version, and the answers it was sent with.
+    questions, answers, shown = context or run_answers(row, last)
+    sent = {(e.qid, e.identity) for e in last.evidence_files.all()}
     return sorted(
         qid for qid in rejected
-        if not any(e.qid == qid and (e.qid, e.identity) not in sent for e in evidence)
+        if takes_document(questions, answers, shown, qid)
+        and not any(e.qid == qid and (e.qid, e.identity) not in sent for e in evidence)
     )
 
 
@@ -318,13 +359,16 @@ def _start_run(assessment: Assessment, actor: User, action: str, *from_stages: S
                 raise TransitionError(
                     f"Some documents no longer meet the question settings. Replace them, then submit: {'; '.join(broken)}."
                 )
-        if Stage.AWAITING_APPLICANT in from_stages:
-            unreplaced = unreplaced_rejections(row, evidence)
+        last = latest_submission(row)
+        if Stage.AWAITING_APPLICANT in from_stages and last is not None:
+            # The answers worked out above, when they are the rejected run's (its version is the
+            # case's, as version_for holds a submitted case to the version it was sent under).
+            context = (questions, answers, shown) if last.version_id == version.pk else None
+            unreplaced = unreplaced_rejections(row, evidence, last, context)
             if unreplaced:
                 raise TransitionError(
                     f"Attach new evidence for {', '.join(unreplaced)}, which the reviewer sent back, then resubmit."
                 )
-        last = latest_submission(row)
         if Stage.AUTH_FAILED in from_stages and last is not None:
             # A retry resends the failed run as it was, word for word and document for document, so
             # the new attempt is exactly the one it repeats.
@@ -740,6 +784,13 @@ def rule(assessment: Assessment, qid: str, verdict: str, comment: str, reviewer:
         flags = flagged_qids(submission)
         if qid not in flags:
             raise TransitionError("Only a flagged answer can be ruled on.")
+        # Rejecting asks the applicant for new evidence. For an answer that takes no document they
+        # could attach none and could not change the answer, so the same run would come back.
+        if verdict == Verdict.REJECTED and no_document_flags(row, submission, [qid]):
+            raise TransitionError(
+                f"{qid} takes no document, so the applicant could not send new evidence for it. Accept it "
+                "with your reasons; the application itself can still be rejected at the decision."
+            )
         Ruling.objects.update_or_create(
             submission=submission, qid=qid, defaults={"verdict": verdict, "comment": comment, "reviewer": reviewer}
         )

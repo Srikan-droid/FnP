@@ -164,7 +164,8 @@ class AdminUserListView(APIView):
             qs = qs.filter(is_active=status == "active")
         try:
             page = int(params.get("page", "1"))
-            if page < 1:
+            # Beyond any real list, and an offset the database could not take (a 500, not a 400).
+            if not 1 <= page <= 10**9:
                 raise ValueError
         except ValueError:
             raise ValidationError({"page": "Invalid page."}) from None

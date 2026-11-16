@@ -125,6 +125,8 @@ def case_payload(assessment: Assessment, viewer: User) -> dict:
         # Under review: whether every flagged answer has a ruling, and where they send the case
         # ("accept": on to scoring; "return": back to the applicant). Null until then.
         "reviewOutcome": None,
+        # Under review: flagged answers that take no document, so cannot be sent back for evidence.
+        "noDocument": [],
         "score": None,
         "assessment": None,
         # Each question's rulings across every run, for the score breakdown's reviewer labels.
@@ -166,6 +168,8 @@ def case_payload(assessment: Assessment, viewer: User) -> dict:
         prefetch_related_objects([submission], "evidence_files")
     if assessment.stage == Stage.REVIEW_PENDING:
         payload["reviewOutcome"] = workflow.review_outcome(submission, flags)
+        # Flagged answers that take no document: they can be accepted, not sent back for evidence.
+        payload["noDocument"] = workflow.no_document_flags(assessment, submission, flags)
     if assessment.stage == Stage.AWAITING_APPLICANT:
         current = list(assessment.evidence.filter(superseded_at__isnull=True))
         payload["unreplaced"] = workflow.unreplaced_rejections(assessment, current, submission)

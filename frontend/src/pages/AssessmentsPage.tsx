@@ -15,6 +15,14 @@ import { AlertTriangleIcon, ArrowRightIcon, MailIcon, PencilIcon, PlusIcon } fro
 
 type ModalStep = "choose" | "confirm" | "remove";
 
+/** Why removing or starting over failed: refused as no longer a draft (it was submitted in the
+ * meantime), or the request did not get through. */
+function notDoneWhy(error: unknown): string {
+  return error instanceof ApiError && error.status === 409
+    ? "It may have been submitted in the meantime; close this and check."
+    : "Check your connection and try again.";
+}
+
 /** How many applications an applicant may have started and not submitted (the server's limit). */
 const MAX_OPEN_DRAFTS = 3;
 
@@ -87,6 +95,7 @@ export default function AssessmentsPage() {
     setSelected(assessment);
     setStep("choose");
     removal.reset();
+    reset.reset();
   };
 
   const close = () => setSelected(null);
@@ -94,6 +103,8 @@ export default function AssessmentsPage() {
   const beginNew = () => {
     if (!selected) return;
     if (selected.hasDraft) {
+      // A failure from an earlier try is not this one's.
+      reset.reset();
       setStep("confirm");
       return;
     }
@@ -285,7 +296,7 @@ export default function AssessmentsPage() {
               </p>
               {draftRemoval.isError && (
                 <p className="field-error" role="alert">
-                  It was not removed. It may have been submitted in the meantime; close this and check.
+                  It was not removed. {notDoneWhy(draftRemoval.error)}
                 </p>
               )}
               <div className="modal-actions">
@@ -508,7 +519,13 @@ export default function AssessmentsPage() {
               </button>
 
               {selected.removable && (
-                <button className="choice" onClick={() => setStep("remove")}>
+                <button
+                  className="choice"
+                  onClick={() => {
+                    removal.reset();
+                    setStep("remove");
+                  }}
+                >
                   <span className="choice-icon">
                     <AlertTriangleIcon size={17} />
                   </span>
@@ -538,7 +555,7 @@ export default function AssessmentsPage() {
               </p>
               {removal.isError && (
                 <p className="field-error" role="alert">
-                  It was not removed. It may have been submitted in the meantime; close this and check.
+                  It was not removed. {notDoneWhy(removal.error)}
                 </p>
               )}
               <div className="modal-actions">
@@ -560,6 +577,11 @@ export default function AssessmentsPage() {
                 Starting over clears everything saved for{" "}
                 {selected.department.name}. This cannot be undone.
               </p>
+              {reset.isError && (
+                <p className="field-error" role="alert">
+                  It was not cleared. {notDoneWhy(reset.error)}
+                </p>
+              )}
               <div className="modal-actions">
                 <button className="btn btn-ghost" onClick={() => setStep("choose")}>
                   Cancel

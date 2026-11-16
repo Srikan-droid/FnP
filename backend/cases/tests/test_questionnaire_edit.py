@@ -31,11 +31,11 @@ def applicant(as_user):
     return as_user(make.user("a.nghipandulwa@example.na"))
 
 
-def structure(reviewer) -> dict:
-    """The questionnaire in force, in the shape the editor sends it back."""
-    current = reviewer.get("/api/questionnaire").json()["current"]
+def structure(reviewer, department: str = "banking") -> dict:
+    """A department's questionnaire in force, in the shape the editor sends it back."""
+    current = reviewer.get("/api/questionnaire", department=department).json()["current"]
     return {
-        "department": "banking",
+        "department": department,
         "version": current["version"],
         "sections": [
             {

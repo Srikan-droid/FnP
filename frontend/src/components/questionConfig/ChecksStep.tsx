@@ -31,21 +31,33 @@ export default function ChecksStep({
 
   const add = () => {
     const name = checkName(typed);
-    setTyped("");
-    if (!name) return;
+    if (!name) {
+      // Nothing to add; a note left from an earlier one is not about this.
+      setNote(typed.trim() ? "A check's name needs letters or digits." : null);
+      setTyped("");
+      return;
+    }
     const same = (c: string) => c.toLowerCase() === name.toLowerCase();
     const existing = known.find(same);
     if (existing) {
       // One already in use: that one is chosen instead.
       if (!checks.includes(existing)) onChange([...checks, existing]);
       setNote(`"${checkLabel(existing)}" is already a check, so it is chosen from the list.`);
+      setTyped("");
     } else if (checks.some(same)) {
       setNote(`"${checkLabel(name)}" is already added.`);
+      setTyped("");
     } else if (name.length > CHECK_MAX) {
-      setNote(`A check's name can be at most ${CHECK_MAX} characters.`);
+      // Kept in the field to shorten. The name it makes is longer than what is typed ("_Check" is
+      // added), so the note says how much to take off what is typed rather than the name's length.
+      const over = name.length - CHECK_MAX;
+      setNote(
+        `That is too long for a check's name once "check" is added to the end: shorten it by at least ${over} character${over > 1 ? "s" : ""}.`
+      );
     } else {
       onChange([...checks, name]);
       setNote(null);
+      setTyped("");
     }
   };
 

@@ -61,6 +61,35 @@ def split(apps, schema_editor):
     current.save(update_fields=["is_active"])
     sections = list(Section.objects.filter(version=current).order_by("position"))
     questions = list(Question.objects.filter(version=current).order_by("position"))
+    # A database that already has follow-up questions (server-deploy's 0016, applied before this:
+    # `migrate` gives a migration the models of every one already applied) has them in the model
+    # here too, and each copy keeps them linked to its own copy of their parent. Without them every
+    # question is copied as it is, as before.
+    follow_ups = any(f.name == "parent" for f in Question._meta.get_fields())
+    in_version = {q.pk for q in questions}
+    parent_of = {q.pk: q.parent_id if follow_ups else None for q in questions}
+    # A follow-up whose parent is not in this questionnaire (the app never makes one) is copied as
+    # an ordinary question rather than stopping the upgrade, and named here to be looked at.
+    orphans = [q for q in questions if parent_of[q.pk] is not None and parent_of[q.pk] not in in_version]
+    if orphans:
+        print(f"\n  Follow-up(s) {', '.join(q.qid for q in orphans)} of {current.label} have no parent in it: copied as ordinary questions.")
+        for q in orphans:
+            parent_of[q.pk] = None
+    # Follow-ups of one another in a loop (the app never makes one) could never be copied after
+    # their parent. Only the questions on a loop are copied as ordinary questions; a follow-up that
+    # merely hangs off one keeps its link, to the copy of its parent.
+    looped = set()
+    for q in questions:
+        seen, at = [], q.pk
+        while at is not None and at not in seen and at not in looped:
+            seen.append(at)
+            at = parent_of[at]
+        if at is not None and at in seen:
+            looped.update(seen[seen.index(at):])
+    if looped:
+        print(f"\n  Follow-up(s) {', '.join(q.qid for q in questions if q.pk in looped)} of {current.label} follow on from each other: copied as ordinary questions.")
+        for pk in looped:
+            parent_of[pk] = None
     for department in departments:
         top = Version.objects.aggregate(n=models.Max("pk"))["n"] or 0
         copy = Version.objects.create(label=_free_label(Version, top + 1), is_active=True, department=department)
@@ -68,10 +97,24 @@ def split(apps, schema_editor):
             s.pk: Section.objects.create(version=copy, name=s.name, weight=s.weight, position=s.position)
             for s in sections
         }
-        Question.objects.bulk_create([
-            Question(version=copy, section=copied[q.section_id], **{f: getattr(q, f) for f in QUESTION_FIELDS})
-            for q in questions
-        ])
+
+        def copy_of(q):
+            return Question(version=copy, section=copied[q.section_id], **{f: getattr(q, f) for f in QUESTION_FIELDS})
+
+        # The same rules as views/catalogue.copy_version and _create_questions (a migration cannot
+        # import them): every field copied as it is, a follow-up stored only once its parent's copy
+        # exists and pointing at that copy. Questions are copied a level at a time (without
+        # follow-ups, all of them at once); bulk_create returns the copies in the order given.
+        made, waiting = {}, questions
+        while waiting:
+            # Never empty: every parent is in the questionnaire and none is on a loop (both above).
+            ready = [q for q in waiting if parent_of[q.pk] is None or parent_of[q.pk] in made]
+            copies = [copy_of(q) for q in ready]
+            for q, c in zip(ready, copies):
+                if parent_of[q.pk] is not None:
+                    c.parent, c.show_when = made[parent_of[q.pk]], q.show_when
+            made.update(zip((q.pk for q in ready), Question.objects.bulk_create(copies)))
+            waiting = [q for q in waiting if q.pk not in made]
         Assessment.objects.filter(stage="NOT_SUBMITTED", department=department).update(version=copy)
     # The rows above leave deferred foreign-key checks pending; PostgreSQL refuses to alter a table
     # while any are (the constraints added next), so they are checked now.

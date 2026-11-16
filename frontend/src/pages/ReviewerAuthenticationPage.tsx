@@ -218,12 +218,15 @@ export default function ReviewerAuthenticationPage() {
     }
 
     if (!canRule) return null;
+    // An answer that takes no document: the applicant could send no new evidence for it.
+    const noDocument = data.noDocument?.includes(result.qid) ?? false;
 
     return (
       <div className="ruling-actions">
-        <p className="ruling-prompt">
-          The engine could not authenticate this answer. Accept it on your own judgment, or reject
-          it and ask the applicant for new evidence.
+        <p className="ruling-prompt" id={noDocument ? `no-document-${result.qid}` : undefined}>
+          {noDocument
+            ? "The engine could not authenticate this answer. It takes no document, so the applicant could not send new evidence for it: accept it on your own judgment. The application itself can still be rejected at the decision."
+            : "The engine could not authenticate this answer. Accept it on your own judgment, or reject it and ask the applicant for new evidence."}
         </p>
         <div className="ruling-buttons">
           <button
@@ -238,6 +241,8 @@ export default function ReviewerAuthenticationPage() {
           </button>
           <button
             className="btn btn-ghost btn-sm"
+            disabled={noDocument}
+            aria-describedby={noDocument ? `no-document-${result.qid}` : undefined}
             onClick={() => {
               rule.reset();
               setPending({ result, verdict: "rejected" });

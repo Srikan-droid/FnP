@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertOctagonIcon,
@@ -9,6 +9,7 @@ import {
   XIcon,
 } from "./icons";
 import ConcernCard from "./ConcernCard";
+import { useModalLayer } from "./modalLayer";
 import RiskBreakdown from "./RiskBreakdown";
 import ScoreVerdict from "./ScoreVerdict";
 import QuestionOutcomes from "./QuestionOutcomes";
@@ -171,19 +172,11 @@ export default function AssessmentSummaryPane({
 }) {
   const applicantName = assignment.applicantName;
 
-  // Escape closes the pane, as it would any slide-over, and the page behind it stays put.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [onClose]);
+  // A modal layer, as Modal is (and in the same stack, so a dialog over it takes the keys): Escape
+  // closes it, as it would any slide-over, the page behind stays put, Tab stays inside it, and
+  // focus goes to the pane on opening and back to what had it (the button that opened it) on closing.
+  const pane = useRef<HTMLElement>(null);
+  useModalLayer(pane, { onClose, focus: "layer" });
 
   // While printing, the page title names the case: it is the PDF's default file name and the
   // title in the browser's print header, instead of the app's name for every summary.
@@ -229,6 +222,8 @@ export default function AssessmentSummaryPane({
   return createPortal(
     <div className="pane-overlay" role="presentation" onClick={onClose}>
       <aside
+        ref={pane}
+        tabIndex={-1}
         className="pane"
         role="dialog"
         aria-modal="true"

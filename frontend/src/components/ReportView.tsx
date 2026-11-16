@@ -13,7 +13,7 @@ import AnswerTag from "./AnswerTag";
 import ConcernCard from "./ConcernCard";
 import { ReviewChips, ReviewNotes } from "./ReviewMarks";
 import { concernKey, type Concern } from "../domain/concerns";
-import { noRisk, sectionTotals, type SectionTotal } from "../domain/riskSections";
+import { noRisk, riskShare, sectionTotals, type SectionTotal } from "../domain/riskSections";
 import type {
   AuthenticationOutcome,
   ScoreResult,
@@ -152,7 +152,7 @@ function SectionRow({
         <span className="sbar-track">
           <span
             className="sbar-fill"
-            style={{ width: `${(total.risk / total.weight) * 100}%` }}
+            style={{ width: `${riskShare(total)}%` }}
           />
         </span>
         <span className="sbar-value">

@@ -97,7 +97,7 @@
 .cv-finding-aspect {
   font-size: var(--fs-md);
   font-weight: 700;
-  color: var(--ink-1);
+  color: var(--ink-2);
 }
 
 .cv-finding-source {
@@ -146,5 +146,5 @@
 .review-cv-text {
   flex: 1;
   font-size: var(--fs-body);
-  color: var(--ink-1);
+  color: var(--ink-2);
 }

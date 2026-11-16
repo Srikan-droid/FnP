@@ -462,6 +462,9 @@ export interface Case {
   /** Under review, once every flagged answer has a ruling: "accept" (all accepted: on to scoring)
    * or "return" (any rejected: back to the applicant). Null until then. */
   reviewOutcome: "accept" | "return" | null;
+  /** Under review: flagged answers that take no document, which can be accepted but not sent back
+   * for new evidence (left out by an older server). */
+  noDocument?: string[];
   score: ApiScore | null;
   /** The engine's written assessment, links already pointing at this backend. */
   assessment: FinalAssessment | null;

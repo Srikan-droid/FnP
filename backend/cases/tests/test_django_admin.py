@@ -76,6 +76,20 @@ def test_the_national_id_number_is_never_shown(browser, case):
     assert "Windhoek" in profile and "72012700462" not in profile
 
 
+def test_a_departments_starting_edition_cannot_be_changed_here(browser):
+    banking = Department.objects.get(key="banking")
+    before = banking.starting_version_id
+    other = make.version_in_force("insurance")
+    page = browser.get(reverse("admin:cases_department_change", args=[banking.pk])).content.decode()
+    assert 'name="name"' in page and 'name="starting_version"' not in page
+    # Sent anyway, it is ignored; the name still changes.
+    url = reverse("admin:cases_department_change", args=[banking.pk])
+    data = {"name": "Banking Licences", "blurb": banking.blurb, "is_active": "on", "starting_version": other.pk}
+    assert browser.post(url, data).status_code == 302
+    banking.refresh_from_db()
+    assert banking.name == "Banking Licences" and banking.starting_version_id == before != other.pk
+
+
 def test_a_user_can_be_deactivated_and_it_is_audited(browser, staff):
     anna = make.user("anna@example.na")
     url = reverse("admin:cases_user_change", args=[anna.pk])

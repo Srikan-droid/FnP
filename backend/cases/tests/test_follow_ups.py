@@ -28,10 +28,12 @@ def applicant(as_user):
     return as_user(make.user("a.nghipandulwa@example.na"))
 
 
-def nested(reviewer) -> dict:
-    """The questionnaire in force as the editor sends it: each follow-up nested under its parent."""
-    listed = {q["qid"]: q for q in reviewer.get("/api/questionnaire").json()["current"]["questions"]}
-    body = structure(reviewer)
+def nested(reviewer, department: str = "banking") -> dict:
+    """A department's questionnaire in force as the editor sends it: each follow-up nested under
+    its parent."""
+    current = reviewer.get("/api/questionnaire", department=department).json()["current"]
+    listed = {q["qid"]: q for q in current["questions"]}
+    body = structure(reviewer, department)
     for section in body["sections"]:
         kept = []
         for q in section["questions"]:
@@ -61,15 +63,23 @@ def publish_follow_up(reviewer, **kwargs) -> str:
     return parent["qid"]
 
 
-def active_questions() -> dict:
-    return catalogue.questions(QuestionnaireVersion.objects.get(is_active=True).pk)
+def active_questions(department: str = "banking") -> dict:
+    """A department's questions in force (each department has its own)."""
+    return catalogue.questions(make.version_in_force(department).pk)
+
+
+def put_settings(reviewer, questions: dict, department: str = "banking"):
+    """A settings-only save of these questions' settings, edited from the department's version in force."""
+    version = reviewer.get("/api/questionnaire", department=department).json()["current"]["version"]
+    return reviewer.put("/api/questionnaire", {"department": department, "version": version, "questions": questions})
 
 
 # ---- Configuring ---------------------------------------------------------------------------------
 
 def test_a_follow_up_is_published_under_its_parent_and_kept_by_later_versions(reviewer):
     parent = publish_follow_up(reviewer)
-    listed = {q["qid"]: q for q in reviewer.get("/api/questionnaire").json()["current"]["questions"]}
+    current = reviewer.get("/api/questionnaire", department="banking").json()["current"]
+    listed = {q["qid"]: q for q in current["questions"]}
     assert listed[FU]["parentQid"] == parent and listed[FU]["showWhen"] == "Yes"
     assert listed[parent]["parentQid"] is None and listed[parent]["showWhen"] is None
     # Asked right after its parent on the form.
@@ -77,10 +87,9 @@ def test_a_follow_up_is_published_under_its_parent_and_kept_by_later_versions(re
     assert order.index(FU) == order.index(parent) + 1
 
     # A settings-only save publishes a new version that keeps the link.
-    version = reviewer.get("/api/questionnaire").json()["current"]["version"]
     settings = {"allowedAnswers": ["Yes", "No"], "fileTypes": ["pdf"], "maxFiles": 2}
-    saved = reviewer.put("/api/questionnaire", {"version": version, "questions": {FU: settings}})
-    assert saved.status_code == 200 and saved.json()["version"] != version
+    saved = put_settings(reviewer, {FU: settings})
+    assert saved.status_code == 200 and saved.json()["version"] != current["version"]
     linked = active_questions()[FU]
     assert linked.parent.qid == parent and linked.show_when == "Yes" and linked.parent.version_id == linked.version_id
 
@@ -123,14 +132,13 @@ def test_only_a_yes_no_question_offering_the_answer_can_have_follow_ups(reviewer
     parent["followUps"][0]["followUps"] = [new_question("Deeper?", showWhen="Yes")]
     assert reviewer.put("/api/questionnaire", body).status_code == 200
     assert all(q.parent is None or q.parent.parent is None for q in active_questions().values())
-    assert QuestionnaireVersion.objects.count() == 2
+    assert QuestionnaireVersion.objects.filter(department__key="banking").count() == 2
 
 
 def test_a_parent_keeps_the_answer_its_follow_ups_are_asked_on(reviewer):
     parent = publish_follow_up(reviewer)
-    version = reviewer.get("/api/questionnaire").json()["current"]["version"]
     change = {parent: {"allowedAnswers": ["No", "N/A"], "fileTypes": ["pdf"], "maxFiles": 1}}
-    refused = reviewer.put("/api/questionnaire", {"version": version, "questions": change})
+    refused = put_settings(reviewer, change)
     assert refused.status_code == 400 and f"Follow-up {FU}" in str(refused.json()[parent])
 
 
@@ -262,9 +270,8 @@ def test_a_follow_up_has_no_weight_of_its_own(reviewer):
     assert reviewer.put("/api/questionnaire", body).status_code == 200
     assert active_questions()[FU].weight == 0
     # A settings-only save does not give it one either.
-    version = reviewer.get("/api/questionnaire").json()["current"]["version"]
     settings = {"allowedAnswers": ["Yes", "No"], "fileTypes": ["pdf"], "maxFiles": 1, "weight": 3}
-    assert reviewer.put("/api/questionnaire", {"version": version, "questions": {FU: settings}}).status_code == 200
+    assert put_settings(reviewer, {FU: settings}).status_code == 200
     assert active_questions()[FU].weight == 0
 
 
@@ -376,3 +383,139 @@ def test_a_follow_up_can_use_its_parents_document(reviewer, applicant):
     held = EvidenceFile.objects.filter(assessment=assessment, superseded_at__isnull=True)
     assert set(held.values_list("qid", flat=True)) == {parent}
     assert assessment.library.count() == 1
+
+
+# ---- Departments: each has its own questionnaire --------------------------------------------------
+
+def test_a_department_copied_from_another_keeps_its_follow_ups(reviewer):
+    parent = publish_follow_up(reviewer)
+    make.questions_for("insurance")  # a copy of banking's questions in force
+    copied = active_questions("insurance")
+    assert copied[FU].show_when == "Yes" and copied[FU].weight == 0
+    # Linked to its parent's copy, in the same version.
+    assert copied[FU].parent.qid == parent and copied[FU].parent.version_id == copied[FU].version_id
+    order = list(copied)
+    assert order.index(FU) == order.index(parent) + 1
+
+
+def test_a_publish_clears_follow_ups_only_on_its_own_departments_drafts(reviewer, applicant):
+    parent = publish_follow_up(reviewer)
+    make.questions_for("insurance")  # insurance asks the same follow-up
+    banking = reviewer.post("/api/assessments", NEW).json()["id"]
+    insurance = reviewer.post(
+        "/api/assessments", {**NEW, "department": "insurance", "reference": "IN-2026-0001"}
+    ).json()["id"]
+    for aid in (banking, insurance):
+        applicant.patch(f"/api/assessments/{aid}/form", {"answers": {parent: "Yes"}})
+        applicant.patch(f"/api/assessments/{aid}/form", {"answers": {FU: "Yes"}})
+
+    # Banking now asks it on No: its draft (parent Yes) no longer asks it; insurance's is untouched.
+    body = nested(reviewer)
+    body["sections"][0]["questions"][0]["followUps"][0]["showWhen"] = "No"
+    assert reviewer.put("/api/questionnaire", body).status_code == 200
+    assert not Assessment.objects.get(public_id=banking).answers.filter(qid=FU).exists()
+    assert Assessment.objects.get(public_id=insurance).answers.get(qid=FU).value == "Yes"
+
+
+def test_codes_given_to_follow_ups_are_unique_across_departments(reviewer):
+    make.questions_for("insurance")
+    publish_follow_up(reviewer)  # banking's A1-1
+    # Insurance's own questionnaire, as its editor sends it.
+    body = structure(reviewer, "insurance")
+    body["sections"][0]["questions"][0]["followUps"] = [new_question("Renewed abroad?", showWhen="Yes")]
+    published = reviewer.put("/api/questionnaire", body)
+    assert published.status_code == 200, published.json()
+    # Insurance's follow-up under A1 is numbered on from every code used, banking's included.
+    assert {q["qid"] for q in published.json()["questions"] if q["parentQid"] == "A1"} == {"A1-2"}
+
+
+# ---- Migrations: a database that had follow-ups before departments had their own questions -------
+
+def _split_as_migrated_after_follow_ups(schema_editor) -> None:
+    """Runs 0014's split with the models it is given when 0016 (follow-ups, from server-deploy) was
+    applied before it: the migration state there, not the app's models today. `migrate` builds its
+    state from every migration already applied first (MigrationExecutor._create_project_state), then
+    adds each one it runs, so 0014 is given these on a server-deploy database."""
+    from django.db.migrations.loader import MigrationLoader
+    from django.db.migrations.operations import RunPython
+
+    loader = MigrationLoader(schema_editor.connection)
+    state = loader.project_state(("cases", "0016_question_follow_ups"))
+    migration = loader.get_migration("cases", "0014_roles_and_department_questionnaires")
+    for operation in migration.operations:  # 0014's own changes made before the split
+        if isinstance(operation, RunPython):
+            break
+        operation.state_forwards("cases", state)
+    else:
+        pytest.fail("0014 no longer splits the questionnaire in a RunPython")
+    assert any(f.name == "parent" for f in state.apps.get_model("cases", "Question")._meta.get_fields())
+    operation.code(state.apps, schema_editor)
+
+
+def _as_shared_questionnaire(version) -> None:
+    """Makes a department's edition the latest shared questionnaire, as a server-deploy database
+    holds it before 0014 gives each department its own copy (none of which may be in force yet)."""
+    QuestionnaireVersion.objects.filter(pk=version.pk).update(is_active=False, department=None)
+    QuestionnaireVersion.objects.filter(department__isnull=False).update(is_active=False)
+
+
+def test_the_department_split_keeps_follow_ups_linked_to_their_parent(reviewer):
+    from django.db import connection
+
+    parent = publish_follow_up(reviewer)  # the shared questionnaire to split, with A1-1 under A1
+    _as_shared_questionnaire(make.version_in_force())
+    with connection.schema_editor(atomic=False) as editor:
+        _split_as_migrated_after_follow_ups(editor)
+
+    # Every department's copy (0015 then empties those of departments other than banking with
+    # nothing in progress, but any it keeps hold the same questions).
+    for department in ("banking", "insurance", "markets"):
+        copied = active_questions(department)
+        follow_up = copied[FU]
+        assert follow_up.show_when == "Yes" and follow_up.weight == 0
+        # Linked to that department's own copy of its parent, never to another version's.
+        assert follow_up.parent.qid == parent and follow_up.parent.version_id == follow_up.version_id
+        assert copied[parent].parent is None
+
+
+def test_the_department_split_copies_a_follow_up_without_its_parent_as_an_ordinary_question(reviewer, capsys):
+    from django.db import connection
+
+    before = make.version_in_force()
+    parent = publish_follow_up(reviewer)
+    source = make.version_in_force()
+    # A1-1 pointing at A1 of another version (the app never makes one): the upgrade goes on.
+    Question.objects.filter(version=source, qid=FU).update(parent=Question.objects.get(version=before, qid=parent))
+    _as_shared_questionnaire(source)
+    with connection.schema_editor(atomic=False) as editor:
+        _split_as_migrated_after_follow_ups(editor)
+
+    for department in ("banking", "insurance"):
+        copied = active_questions(department)
+        assert copied[FU].parent is None and copied[FU].show_when == ""
+        assert copied[parent].parent is None
+    assert f"Follow-up(s) {FU} of {source.label} have no parent in it" in capsys.readouterr().out
+
+
+def test_the_department_split_unlinks_only_follow_ups_in_a_loop(reviewer, capsys):
+    from django.db import connection
+
+    parent = publish_follow_up(reviewer)
+    source = make.version_in_force()
+    # A1 and A1-1 following on from each other (the app never makes this), and another question
+    # following on from A1-1: only the two in the loop lose their link.
+    questions = Question.objects.filter(version=source)
+    hanging = questions.exclude(qid__in=[parent, FU]).order_by("position").first().qid
+    questions.filter(qid=parent).update(parent=questions.get(qid=FU), show_when="Yes")
+    questions.filter(qid=hanging).update(parent=questions.get(qid=FU), show_when="No")
+    _as_shared_questionnaire(source)
+    with connection.schema_editor(atomic=False) as editor:
+        _split_as_migrated_after_follow_ups(editor)
+
+    for department in ("banking", "insurance"):
+        copied = active_questions(department)
+        assert copied[parent].parent is None and copied[FU].parent is None
+        assert copied[parent].show_when == copied[FU].show_when == ""
+        assert copied[hanging].parent == copied[FU] and copied[hanging].show_when == "No"
+    out = capsys.readouterr().out
+    assert "follow on from each other" in out and hanging not in out.split("follow on from each other")[0].split("Follow-up(s)")[-1]

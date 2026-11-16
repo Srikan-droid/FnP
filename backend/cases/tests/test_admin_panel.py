@@ -73,7 +73,7 @@ def test_the_user_list_searches_filters_and_pages(reviewer, population):
     assert reviewer.get("/api/admin/users", role="reviewer").json()["total"] == 1
     inactive = reviewer.get("/api/admin/users", status="inactive").json()["results"]
     assert [u["email"] for u in inactive] == ["old.timer@example.na"]
-    for bad in ({"role": "boss"}, {"status": "gone"}, {"page": "0"}, {"page": "x"}):
+    for bad in ({"role": "boss"}, {"status": "gone"}, {"page": "0"}, {"page": "x"}, {"page": "999999999999999999"}):
         assert reviewer.get("/api/admin/users", **bad).status_code == 400
 
 

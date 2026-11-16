@@ -87,6 +87,10 @@ export default function AuthenticationPage() {
   // Each answer sent back needs a document added since the run it was rejected in; the backend
   // says which still lack one (and refuses a resubmission until none do).
   const unreplaced = mustResubmit ? data.unreplaced : [];
+  // Rejected answers that take no document (sent back before the server refused that): there is
+  // nothing to attach for them, and the backend does not wait for one.
+  const takesNone = (qid: string) => form.data.answers.find((a) => a.qid === qid)?.evidenceRequired === false;
+  const needEvidence = rejected.filter((qid) => !takesNone(qid));
 
   const questionFooter = (result: QuestionAuthResult) => {
     if (!mustResubmit || !rejected.includes(result.qid)) return null;
@@ -106,7 +110,9 @@ export default function AuthenticationPage() {
             </div>
           </div>
         )}
-        {rules && (
+        {rules && !rules.evidenceRequired ? (
+          <p className="field-hint">This answer takes no document, so there is nothing to attach for it.</p>
+        ) : rules && (
           <EvidenceBlock
             qid={result.qid}
             evidence={evidence}
@@ -133,8 +139,11 @@ export default function AuthenticationPage() {
         <strong>
           The reviewer rejected {rejected.length} answer{rejected.length > 1 ? "s" : ""}
         </strong>{" "}
-        ({rejected.join(", ")}). Attach the evidence they asked for below, then resubmit. The
-        assessment goes back for authentication.
+        ({rejected.join(", ")}).{" "}
+        {needEvidence.length > 0
+          ? "Attach the evidence they asked for below, then resubmit."
+          : "None of them takes a document, so there is nothing to attach: resubmit when ready."}{" "}
+        The assessment goes back for authentication.
       </div>
     </div>
   ) : issues.length > 0 && isScored(stage) ? (

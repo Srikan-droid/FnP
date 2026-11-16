@@ -751,6 +751,54 @@ def test_a_resubmission_needs_new_evidence_for_each_rejected_answer(reviewer, ap
     assert applicant.post(f"/api/assessments/{case}/resubmit").json()["stage"] == "AUTH_RUNNING"
 
 
+def _flag_only_a4(monkeypatch):
+    """The engine flags A4, answered No: an "if Yes" question, so that answer takes no document
+    (and the applicant can change no answers once it is sent back)."""
+    original = adapt.question_results
+    monkeypatch.setattr(adapt, "question_results", lambda result: [
+        {**r, "status": "issue" if r["qid"] == "A4" else ("authenticated" if r["status"] == "issue" else r["status"])}
+        for r in original(result)
+    ])
+    return FakeEngine(monkeypatch, "APP004-return")
+
+
+def test_an_answer_that_takes_no_document_cannot_be_sent_back_for_evidence(
+    monkeypatch, no_poll_delay, reviewer, applicant, case
+):
+    fake = _flag_only_a4(monkeypatch)
+    applicant.post(f"/api/assessments/{case}/submit")
+    fake.finish()
+    body = reviewer.get(f"/api/assessments/{case}/case").json()
+    assert body["flags"] == ["A4"] and body["noDocument"] == ["A4"]
+    # The applicant could attach nothing for it, so the same run would only come back: refused.
+    refused = reviewer.put(f"/api/assessments/{case}/rulings/A4", {"verdict": "rejected", "comment": "Declare it."})
+    assert refused.status_code == 409 and "takes no document" in refused.json()["detail"]
+    assert reviewer.get(f"/api/assessments/{case}/case").json()["rulings"] == {}
+    # Accepting it is the reviewer's way on; the case goes on as any accepted one does.
+    assert reviewer.put(f"/api/assessments/{case}/rulings/A4", {"verdict": "accepted", "comment": "Fine."}).status_code == 200
+    assert reviewer.post(f"/api/assessments/{case}/complete-review").json()["stage"] != "AWAITING_APPLICANT"
+
+
+def test_a_case_already_sent_back_for_an_answer_that_takes_no_document_can_be_resubmitted(
+    monkeypatch, no_poll_delay, reviewer, applicant, case
+):
+    from cases.models import Ruling
+
+    fake = _flag_only_a4(monkeypatch)
+    applicant.post(f"/api/assessments/{case}/submit")
+    fake.finish()
+    assert reviewer.get(f"/api/assessments/{case}/case").json()["flags"] == ["A4"]
+    # Sent back before rule refused it (recorded directly, as the API no longer allows it).
+    Ruling.objects.create(
+        submission=Submission.objects.get(), qid="A4", verdict="rejected", comment="Declare it.", reviewer=make.reviewer()
+    )
+    reviewer.post(f"/api/assessments/{case}/complete-review")
+    assert stage(case) == Stage.AWAITING_APPLICANT
+    # Nothing could replace it, so it is not asked for and the case can be sent again.
+    assert applicant.get(f"/api/assessments/{case}/case").json()["unreplaced"] == []
+    assert applicant.post(f"/api/assessments/{case}/resubmit").json()["stage"] == "AUTH_RUNNING"
+
+
 def _questions(payload):
     return {q["qid"]: q for section in payload["sections"] for q in section["questions"]}
 
@@ -1190,12 +1238,14 @@ def test_the_case_page_reads_its_run_once(reviewer, applicant, case, flagged):
     reviewer.put(f"/api/assessments/{case}/rulings/PC1", {"verdict": "rejected", "comment": "Need the court order."})
     body, under_review, runs = get(reviewer)
     assert body["reviewOutcome"] == "return" and body["rulings"]["PC1"]["verdict"] == "rejected"
-    assert under_review <= 7
+    # Including the answers, to tell which flagged ones take no document (noDocument).
+    assert under_review <= 8
     assert runs == 1, "the latest run is read once"
     reviewer.post(f"/api/assessments/{case}/complete-review")
     body, returned, runs = get(applicant)
     assert body["stage"] == "AWAITING_APPLICANT" and body["rejected"] == ["PC1"] and body["unreplaced"] == ["PC1"]
-    assert returned <= 8
+    # One more than under review: the evidence the case holds now, to tell which are new.
+    assert returned <= 9
     assert runs == 1, "the latest run is read once"
 
 

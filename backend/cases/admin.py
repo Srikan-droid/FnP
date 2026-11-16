@@ -3,8 +3,8 @@
 Staff may look at everything, but case records stay as the workflow made them: assessments,
 answers, documents, runs, rulings, scores, decisions and the audit trail are read-only, so a case
 can never be put into a state the workflow would not produce, and the trail cannot be edited. The
-only changes possible are a user's active status and role (both recorded in the audit trail) and the
-departments' names. National ID numbers are never shown, and documents are listed without a link to
+only changes possible are a user's active status and role (both recorded in the audit trail) and a
+department's name, description and whether it is open. National ID numbers are never shown, and documents are listed without a link to
 the file.
 """
 
@@ -253,7 +253,10 @@ def role_changed(request, user: User, before) -> None:
 @admin.register(Department)
 class DepartmentAdmin(admin.ModelAdmin):
     list_display = ("key", "name", "blurb", "is_active")
-    readonly_fields = ("key",)  # Assessments and the frontend refer to departments by key.
+    # Assessments and the frontend refer to departments by key. The edition "Restore published
+    # model" goes back to is set by the app when the department is made, and is never another
+    # department's.
+    readonly_fields = ("key", "starting_version")
 
     def has_add_permission(self, request):
         return False

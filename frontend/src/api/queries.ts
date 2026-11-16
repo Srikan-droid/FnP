@@ -420,8 +420,15 @@ export function useSaveForm(id: string) {
         }
       );
     },
-    onSuccess: (form) => {
-      if (isLastInFlight()) client.setQueryData(keys.form(id), form);
+    onSuccess: async (form) => {
+      if (isLastInFlight()) {
+        // A read of the form started while this save was on its way may answer after it, with
+        // the answers from before it: it is dropped. The saved form holds all that was committed.
+        await client.cancelQueries({ queryKey: keys.form(id) });
+        // Asked again: a save started while that was cancelled has shown its own answer already,
+        // and this older form must not cover it (the newer save brings the form back itself).
+        if (isLastInFlight()) client.setQueryData(keys.form(id), form);
+      }
       client.invalidateQueries({ queryKey: keys.assessments });
     },
     onError: (error, changes) => {

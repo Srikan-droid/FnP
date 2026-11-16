@@ -1,13 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
-
-/** What Tab moves between inside a dialog. */
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-/** The dialogs open, oldest first: only the one on top answers Escape and Tab. */
-const openDialogs: symbol[] = [];
+import { useModalLayer } from "./modalLayer";
 
 /**
  * Overlay plus dialog box. Clicking the overlay or pressing Escape cancels, unless the dialog holds
@@ -36,57 +30,7 @@ export default function Modal({
   children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  // What had focus when the dialog opened, read before a field in it can take focus itself.
-  const [opener] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null));
-  // The latest of these, for the key listener added once on opening.
-  const latest = useRef({ dismissible, onClose });
-  useEffect(() => {
-    latest.current = { dismissible, onClose };
-  });
-
-  useEffect(() => {
-    const dialog = box.current;
-    if (dialog && !dialog.contains(document.activeElement)) {
-      (dialog.querySelector<HTMLElement>(FOCUSABLE) ?? dialog).focus();
-    }
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const me = Symbol("dialog");
-    openDialogs.push(me);
-    const onKey = (e: KeyboardEvent) => {
-      // A dialog opened over this one handles the key; this one waits until it is on top again.
-      if (openDialogs[openDialogs.length - 1] !== me) return;
-      if (e.key === "Escape") {
-        // Handled here only, so neither a dialog nor a slide-over behind it closes as well.
-        e.stopImmediatePropagation();
-        if (latest.current.dismissible) latest.current.onClose();
-        return;
-      }
-      if (e.key !== "Tab" || !dialog) return;
-      const items = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)];
-      if (items.length === 0) {
-        e.preventDefault();
-        return;
-      }
-      const first = items[0];
-      const last = items[items.length - 1];
-      const outside = !dialog.contains(document.activeElement);
-      if (e.shiftKey && (outside || document.activeElement === first)) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && (outside || document.activeElement === last)) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      openDialogs.splice(openDialogs.indexOf(me), 1);
-      document.removeEventListener("keydown", onKey, true);
-      document.body.style.overflow = previousOverflow;
-      if (opener?.isConnected) opener.focus({ preventScroll: true });
-    };
-  }, [opener]);
+  useModalLayer(box, { onClose, dismissible });
 
   const dialog = (
     <div

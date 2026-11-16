@@ -21,6 +21,7 @@ const PAGE_NAMES: [pattern: string, name: string][] = [
   [ROUTE_PATTERNS.reviewerAdmin, "Admin panel"],
   [ROUTE_PATTERNS.reviewerAdminUsers, "Users"],
   [ROUTE_PATTERNS.reviewerAdminUser, "User"],
+  [ROUTE_PATTERNS.reviewerAdminDepartments, "Departments"],
   [ROUTE_PATTERNS.reviewerAuthentication, "Authentication"],
   [ROUTE_PATTERNS.reviewerResult, "Scoring and decision"],
 ];

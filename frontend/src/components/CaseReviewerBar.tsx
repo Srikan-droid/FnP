@@ -76,7 +76,16 @@ export default function CaseReviewerBar({ id, assignment, data }: { id: string; 
             </button>
           )}
           {superUser && !choosing && (
-            <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setChoosing(true)}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={busy}
+              onClick={() => {
+                // Starts with no one chosen: the last choice may be the reviewer now.
+                setChosen("");
+                setChoosing(true);
+              }}
+            >
               Give to…
             </button>
           )}
